@@ -1,0 +1,5 @@
+#+author: 8dcc
+
+Welcome to the bms-cheat wiki!
+
+You probably want to check out [[https://github.com/8dcc/bms-cheat/wiki/Hooking-CreateMove][this]] next.
