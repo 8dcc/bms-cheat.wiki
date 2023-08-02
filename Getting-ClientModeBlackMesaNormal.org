@@ -103,9 +103,9 @@ the =ClientMode*=:
 #+begin_src c
 const int byte_offset = 1; /* A1 byte */
 
-void* hudproc_addr  = IBaseClient->HudProcessInput + byte_offset;
-void* g_pClientMode = *(void**)hudproc_addr;  /* We are saving the "E0 08 BB 00" address into the ptr */
-void* edx           = *(void**)g_pClientMode; /* We are dereferencing it to get the vtable pointer */
+void* func_ptr      = i_baseclient->HudProcessInput;     /* Points to: "A1 E0 08 BB 00 ..." */
+void* g_pClientMode = *(void**)(func_ptr + byte_offset); /* We are saving the "E0 08 BB 00" address into the ptr */
+void* edx           = *(void**)g_pClientMode;            /* We are dereferencing it to get the vtable pointer */
 
 return (ClientMode*)edx;
 #+end_src
