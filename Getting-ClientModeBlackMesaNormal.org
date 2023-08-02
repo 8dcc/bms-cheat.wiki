@@ -1,4 +1,4 @@
-#+title: Getting ClientModeBlackMesaNormal
+#+title: Hooking CreateMove
 #+author: 8dcc
 
 ** Introduction
@@ -210,18 +210,106 @@ vtable.
 [[https://user-images.githubusercontent.com/29655971/257836199-fff7986f-c31b-43e3-9243-60a3dc048e7b.png]]
 
 So in the end, the =g_pClientMode= pointer was not in fact a pointer to
-=ClientModeShared=, but more of a =g_pClientModeBmsNormal=, and our =ClientMode*=
-should be a pointer to a different class, that (at least for now) we don't know
-the structure of.
+=ClientModeShared=, but more of a =g_pClientModeBmsNormal=.
 
+** Finding CreateMove inside ClientModeShared
 
+Let's try to find the index of =CreateMove= in the =ClientModeShared= vtable. First
+of all, we should keep in mind that for getting the real index of =CreateMove=, we
+should be looking at =IClientMode=, since =ClientModeShared= *overrides* =IClientMode=
+([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/mp/src/game/client/clientmode_shared.h#L48][Link]]).
 
+We can see that inside =IClientMode=, it is right before =LevelInit= ([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/game/client/iclientmode.h#L89-L91][Link]]). This is
+important because if we have a look at the [[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/game/client/clientmode_shared.cpp#L806][code]], we can see it contains 3
+interesting strings: "LevelInit", "game_newmap" and "mapname". We can search for
+those in IDA and by checking the xrefs, get where =LevelInit= is. We can then
+rename this function, and go to the =ClientModeShared= vtable to check if the
+previous function is in fact =CreateMove=.
 
+[[https://user-images.githubusercontent.com/29655971/257952689-5fa38bff-84dc-462e-8365-4181efa52cb3.png]]
 
-#+begin_comment
-NOTE: This shit for when finding createmove index with LevelInit:
-------
+If we decompile that function, we can see it matches the one from the source
+sdk:
 
-Keep in mind that for getting the real index of =CreateMove=, we should be looking
-at =IClientMode=, since =ClientModeShared= *overrides* =IClientMode= ([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/mp/src/game/client/clientmode_shared.h#L48][Link]], [[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/game/client/iclientmode.h#L89-L91][Link]]).
-#+end_comment
+[[https://user-images.githubusercontent.com/29655971/257953454-30657597-7228-403d-8da0-c4178ce6a1f3.png]]
+
+** CreateMove xrefs: Another surprise
+
+Okay, so we just found =CreateMove=, but we currently don't have a way of getting
+to the =ClientModeShared= vtable. Let's have a look at the xrefs:
+
+[[https://user-images.githubusercontent.com/29655971/257954450-566f2932-7e09-48d1-9e4a-17769171b3d9.png]]
+
+The second one is obviously from the vtable, but what about the first one? It
+looks like it's just a simple wrapper... Let's see the xrefs of this one and see
+if we can access it.
+
+[[https://user-images.githubusercontent.com/29655971/257954773-d8313f4d-a33f-431f-9b5b-3d4515018c07.png]]
+
+This function not only is in another vtable, but in the =ClientModeBlackMesaNormal= we
+have found! We can instead hook this wrapper from this vtable.
+
+** Hooking ClientModeBms::CreateMove
+
+Well we should be able to do a normal VMT hooking like I did in my Half-Life 1
+cheat:
+
+#+begin_src c
+#define HOOK(interface, name)          \
+    ho_##name       = interface->name; \
+    interface->name = h_##name;
+
+HOOK(i_clientmodebms->vt, CreateMove);
+#+end_src
+
+Well guess what happens next:
+
+[[https://user-images.githubusercontent.com/29655971/257955992-7ae410c0-95f1-47cb-a89b-81271466ae6d.png]]
+
+We crash when trying to overwrite the vtable's pointer. Trust me when I say that
+I spent a lot of time trying to figure out why this happened.
+
+I found the solution in [[https://github.com/deboogerxyz/ah4/blob/93e135135716e4d840547eea3c1ad922714ef9b7/hooks.c#L23-L32][deboogerxyz/ah4]]. Turns out that you need to allocate
+your own vtable, clone the original one, and replace the vtable pointer inside
+the class. Once you do that, you can modify the pointer of =CreateMove=. I
+modified my old =DECL_INTF= macros to also support pointers to the new and old
+vtables of each class.
+
+I also added a =CLONE_VTABLE= and a =RESTORE_VTABLE= macro:
+
+#+begin_src c
+#define CLONE_VTABLE(class, name)                                           \
+    oVT##name = name->vt;                                                   \
+    nVT##name = malloc(sizeof(VT_##class));                                 \
+    if (!nVT##name) {                                                       \
+        fprintf(stderr, "CLONE_VTABLE: Could not allocate vtable for %s\n", \
+                #name);                                                     \
+        return false;                                                       \
+    }                                                                       \
+    memcpy(nVT##name, name->vt, sizeof(VT_##class));                        \
+    name->vt = nVT##name;
+
+#define RESTORE_VTABLE(class, name) \
+    name->vt = oVT##name;           \
+    free(nVT##name);
+
+CLONE_VTABLE(ClientModeBms, i_clientmodebms);
+#+end_src
+
+We call that from =globals_init=, and then we can VMT hook =CreateMove= normally:
+
+#+begin_src c
+/* hooks_init() */
+HOOK(i_clientmodebms->vt, CreateMove);
+#+end_src
+
+Also note that our =h_CreateMove= function for hooking needs a =thisptr= parameter,
+that will also need to be passed to the original function. This parameter is a
+pointer to the *class*, not the *vtable*.
+
+#+begin_src c
+/* thisptr is a pointer to ClientModeBms, not to VT_ClientModeBms */
+bool h_CreateMove(ClientModeBms* thisptr, float flInputSampleTime, usercmd_t* cmd);
+#+end_src
+
+And with that, we have hooked =ClientModeBlackMesaNormal::CreateMove=!
