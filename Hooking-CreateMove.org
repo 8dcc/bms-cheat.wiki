@@ -91,7 +91,7 @@ our internal offset to get =g_pClientMode=:
 const int byte_offset = 1; /* A1 byte */
 
 void* hudproc_addr       = i_baseclient->HudProcessInput;
-ClientMode* i_clientmode =  *(ClientMode**)(hudproc_addr + byte_offset); // FIXME
+ClientMode* i_clientmode = *(ClientMode**)(hudproc_addr + byte_offset); // FIXME
 #+end_src
 
 So basically what we did is:
