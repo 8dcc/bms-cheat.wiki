@@ -67,7 +67,7 @@ index 12 of the vtable, we can also get the =g_pClientMode= address.
 
 Let's have a look at the disassembly of the =HudProcessInput= function:
 
-#+begin_src
+#+begin_src asm
 A1 E0 08 BB 00  |  mov     eax, ds:g_pClientMode  ; g_pClientMode @ byte +1
 55              |  push    ebp
 89 E5           |  mov     ebp, esp
@@ -121,9 +121,9 @@ pointer, and then we dereferenced it to get the =ClientMode*=.
 In a ugly graph:
 
 #+begin_src c
-client_handler ==> (BaseClient**)VClient018 ==> (BaseClient*)i_baseclient ==[index 12]==============
+client_handler --> (BaseClient**)VClient018 --> (BaseClient*)i_baseclient --[index 12]-------------+
                                                                                                    |
-vtable <==  (ClientMode*)edx <== (ClientMode**)g_pClientMode <==[+ 1 byte]== HudProcessInput() <====
+vtable <--  (ClientMode*)edx <-- (ClientMode**)g_pClientMode <--[+ 1 byte]-- HudProcessInput() <---+
 #+end_src
 
 ** Are we in the right place? Surprise!
