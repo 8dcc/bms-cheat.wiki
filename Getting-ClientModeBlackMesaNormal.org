@@ -1,0 +1,225 @@
+#+title: Getting ClientModeBlackMesaNormal
+#+author: 8dcc
+
+** Introduction
+
+I was looking for =ClientModeShared= and for hooking =CreateMove=, and writing this
+in the process, but instead found how to get =ClientModeBlackMesaNormal=, so I am
+just going to update this.
+
+First, we can start by looking at the =IBaseClientDLL::HudProcessInput= function
+([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/public/cdll_int.h#L607][Link]]). Inside this function, we see there is a call to (/what appears to be/)
+=ClientModeShared::ProcessInput=. With this in mind, we are able to find a pointer
+to =ClientModeShared= somewhere inside =HudProcessInput=.
+
+** Getting a pointer to IBaseClientDLL
+
+First of all, we need to find =HudProcessInput=. We can see that this function
+/should/ be at *index 10* of the =IBaseClientDLL= vtable. This is not the case.
+
+First of all, we need to get the =client.so= handler:
+
+#+begin_src c
+h_client = dlopen("./bms/bin/client.so", RTLD_LAZY | RTLD_NOLOAD);
+if (!h_client)
+    return;
+#+end_src
+
+We can easily get a pointer to the =IBaseClientDLL= vtable with our =get_interface=
+function. This function just finds valve's ="CreateInterface"= symbol using
+=dlsym()= and calls it to find whatever interface we pass him.
+
+#+begin_src c
+i_baseclient = *(BaseClient**)get_interface(h_client, "VClient018");
+if (!i_baseclient)
+    return;
+#+end_src
+
+** Getting HudProcessInput
+
+Now lets find the right index in the vtable, let's look at an adjacent function.
+The next function to =HudProcessInput= is =HudUpdate=. If we look at the [[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/mp/src/game/client/cdll_client_int.cpp#L1261][code]] of
+this function, we can see 2 interesting strings: ~"(time_int)"~ and ~"(time_float)"~
+([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/mp/src/game/client/cdll_client_int.cpp#L1281-L1282][Link]]). If we search for those strings in IDA (/Shift + F12/ to open String view),
+and then check the xrefs, we can find the function containing them. Once we have
+found the function, we can xref it again to find where it is on the vtable.
+
+#+begin_quote
+*Note:* Finding the vtable is easy by just searching for =IBaseClientDLL= in the
+/Jump by name/ menu.
+#+end_quote
+
+We found the index of =HudUpdate= (*index 13*), and with that, the index of
+=HudProcessInput= (*index 12*):
+
+[[https://user-images.githubusercontent.com/29655971/257660789-8ef93bf0-b2c3-4095-995c-a7de1410200e.png]]
+
+We should make sure that the previous function is actually the one we want. If
+we decompile it with F5, we can see it is right:
+
+[[https://user-images.githubusercontent.com/29655971/257664080-4fcaf4be-2fa6-4d2b-9524-b9e46e66586f.png]]
+
+Okay, because we got =IBaseClientDLL=, we can get the pointer to this function at
+index 12 of the vtable, we can also get the =g_pClientMode= address.
+
+** Getting g_pClientMode
+
+Let's have a look at the disassembly of the =HudProcessInput= function:
+
+#+begin_src
+A1 E0 08 BB 00  |  mov     eax, ds:g_pClientMode  ; g_pClientMode @ byte +1
+55              |  push    ebp
+89 E5           |  mov     ebp, esp
+0F B6 4D 0C     |  movzx   ecx, [ebp+bActive]
+8B 10           |  mov     edx, [eax]             ; edx = *g_pClientMode
+89 45 08        |  mov     [ebp+thisptr], eax
+89 4D 0C        |  mov     dword ptr [ebp+bActive], ecx
+5D              |  pop     ebp
+8B 42 2C        |  mov     eax, [edx+2Ch]         ; 0x2C should be the offset in bytes of ProcessInput()
+                |                                 ; inside the ClientMode vtable (idx 11)
+FF E0           |  jmp     eax
+#+end_src
+
+In this case, I renamed the symbols in IDA, but if we have a look at the first
+line, we can see it loads something into =eax=. This *appears to be* the
+=g_pClientMode= pointer.  The first byte in the left is =A1=, which corresponds to:
+"Move doubleword at (seg:offset) to EAX." ([[https://www.felixcloutier.com/x86/mov][Link]]).
+
+As you can see, this address gets moved into =eax= and then dereferenced into =edx=.
+Finally, in the end, it adds 0x2C to the =ClientModeShared= location, to get the
+=ProcessInput= function, which is at [[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/game/client/iclientmode.h#L73][index 11]] in this case (0x2C / 4 = 11). All
+this matches the structure of the =HudProcessInput= function we saw from the
+source.
+
+Because we know that the address of =g_pClientMode= is after the first =A1= byte, we
+can get it by adding 1 to the address of the function.
+
+** Getting the actual ClientModeShared pointer
+
+This is a rough translation of some of the assembly code shown before to get
+the =ClientMode*=:
+
+#+begin_src c
+const int byte_offset = 1; /* A1 byte */
+
+void* hudproc_addr  = IBaseClient->HudProcessInput + byte_offset;
+void* g_pClientMode = *(void**)hudproc_addr;  /* We are saving the "E0 08 BB 00" address into the ptr */
+void* edx           = *(void**)g_pClientMode; /* We are dereferencing it to get the vtable pointer */
+
+return (ClientMode*)edx;
+#+end_src
+
+** Small recap
+
+This is a small recap of what we did so far: We got the =IBaseClientDLL= from the
+=client.so= handler, then we got =HudProcessInput= at index 12 of the vtable, then
+we found the =g_pClientMode= by adding the offset in bytes to the function
+pointer, and then we dereferenced it to get the =ClientMode*=.
+
+In a ugly graph:
+
+#+begin_src c
+client_handler ==> (BaseClient**)VClient018 ==> (BaseClient*)i_baseclient ==[index 12]==
+                                                                                       |
+(ClientMode*)edx <== (ClientMode**)g_pClientMode <==[+ 1 byte]== HudProcessInput() <====
+#+end_src
+
+** Are we in the right place? Surprise!
+
+Okay, now that we have a pointer to the =ClientModeShared= interface, we can
+access the =CreateMove= function!
+
+First, let's use our =PRINT_BYTES= function ([[https://github.com/8dcc/bms-cheat/blob/8e03995fb6919652f86d8cdd9048a3703507e10a/src/include/util.h#L4-L9][Link]]) to make sure we are in the
+right place.
+
+#+begin_src c
+printf("*ClientMode: \n");
+PRINT_BYTES(*(void**)IClientMode, 32);
+#+end_src
+
+#+begin_quote
+*Note:* We dereference the =IClientMode*= pointer because we want to print what it's
+pointing to, not the actual bytes of the pointer.
+#+end_quote
+
+Let's have a look at the (indented) output:
+
+#+begin_src
+F0 24 06 D5
+C0 25 06 D5
+10 1F 06 D5
+90 2C 06 D5
+70 33 06 D5
+F0 2C 06 D5
+...
+#+end_src
+
+Definitely looks like a vtable, perfect. Now let's dereference it once again to
+get the first bytes of the first function in the vtable (We are printing the
+bytes of =IClientMode->Func0()=):
+
+#+begin_src
+55
+89 E5
+57
+56
+53
+83 EC 2C
+8B 45 08
+8D 88 28 08 00 00
+...
+#+end_src
+
+Okay, the first 3 bytes are common in functions since they are used for stack preservation:
+
+#+begin_src asm
+push   ebp
+mov    ebp, esp
+#+end_src
+
+But these are not the bytes of the first function inside =ClientModeShared= at
+all! They should be the following:
+
+#+begin_src
+55           |  push    ebp
+89 E5        |  mov     ebp, esp
+53           |  push    ebx
+83 EC 14     |  sub     esp, 14h
+8B 5D 08     |  mov     ebx, [ebp+arg_0]
+80 7B 08 00  |  cmp     byte ptr [ebx+8], 0
+...
+#+end_src
+
+Let's use IDA's /Search > Sequence of bytes/ feature to search for the following
+bytes: =55 89 E5 57 56 53 83 EC 2C 8B 45 08 8D 88 28 08=:
+
+[[https://user-images.githubusercontent.com/29655971/257834879-a1e369f6-2c8b-4905-aa28-2f44d9ba917a.png]]
+
+#+begin_quote
+*Note:* Make sure the "Search up" and "Find all occurrences" checkboxes are enabled.
+#+end_quote
+
+I renamed both functions to identify them more easily and then I checked the
+xrefs.
+
+The 2 functions are adjacent in what appears to be the =ClientModeBlackMesaNormal=
+vtable.
+
+[[https://user-images.githubusercontent.com/29655971/257836199-fff7986f-c31b-43e3-9243-60a3dc048e7b.png]]
+
+So in the end, the =g_pClientMode= pointer was not in fact a pointer to
+=ClientModeShared=, but more of a =g_pClientModeBmsNormal=, and our =ClientMode*=
+should be a pointer to a different class, that (at least for now) we don't know
+the structure of.
+
+
+
+
+
+#+begin_comment
+NOTE: This shit for when finding createmove index with LevelInit:
+------
+
+Keep in mind that for getting the real index of =CreateMove=, we should be looking
+at =IClientMode=, since =ClientModeShared= *overrides* =IClientMode= ([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/mp/src/game/client/clientmode_shared.h#L48][Link]], [[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/game/client/iclientmode.h#L89-L91][Link]]).
+#+end_comment
