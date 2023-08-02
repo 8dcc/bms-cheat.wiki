@@ -3,14 +3,15 @@
 
 ** Introduction
 
-I was looking for =ClientModeShared= and for hooking =CreateMove=, and writing this
-in the process, but instead found how to get =ClientModeBlackMesaNormal=, so I am
-just going to update this.
+I was looking for =ClientModeShared= for hooking =CreateMove=, while writing this in
+the process, but instead I found how to get =ClientModeBlackMesaNormal=, so I
+thought I could just update this.
 
-First, we can start by looking at the =IBaseClientDLL::HudProcessInput= function
-([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/public/cdll_int.h#L607][Link]]). Inside this function, we see there is a call to (/what appears to be/)
-=ClientModeShared::ProcessInput=. With this in mind, we are able to find a pointer
-to =ClientModeShared= somewhere inside =HudProcessInput=.
+For getting =ClientModeShared=, we can start by looking at the
+=IBaseClientDLL::HudProcessInput= function ([[https://github.com/ValveSoftware/source-sdk-2013/blob/0d8dceea4310fde5706b3ce1c70609d72a38efdf/sp/src/public/cdll_int.h#L607][Link]]). Inside this function, we see
+there is a call to (/what appears to be/) =ClientModeShared::ProcessInput=. With
+this in mind, we are able to find a pointer to =ClientModeShared= somewhere inside
+=HudProcessInput=.
 
 ** Getting a pointer to IBaseClientDLL
 
