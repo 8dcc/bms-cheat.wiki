@@ -279,13 +279,13 @@ I also added a =CLONE_VTABLE= and a =RESTORE_VTABLE= macro:
 #+begin_src c
 #define CLONE_VTABLE(class, name)                                           \
     oVT##name = name->vt;                                                   \
-    nVT##name = malloc(sizeof(VT_##class));                                 \
+    nVT##name = malloc(vmt_size(name->vt));                                 \
     if (!nVT##name) {                                                       \
         fprintf(stderr, "CLONE_VTABLE: Could not allocate vtable for %s\n", \
                 #name);                                                     \
         return false;                                                       \
     }                                                                       \
-    memcpy(nVT##name, name->vt, sizeof(VT_##class));                        \
+    memcpy(nVT##name, name->vt, vmt_size(name->vt));                        \
     name->vt = nVT##name;
 
 #define RESTORE_VTABLE(class, name) \
@@ -295,7 +295,27 @@ I also added a =CLONE_VTABLE= and a =RESTORE_VTABLE= macro:
 CLONE_VTABLE(ClientModeBms, i_clientmodebms);
 #+end_src
 
-We call that from =globals_init=, and then we can VMT hook =CreateMove= normally:
+The we use =vmt_size(name->vt)= for =malloc= and =memcpy= instead of =sizeof(name->vt)=
+because with the second method, we have to make sure that our class has the same
+size as the original one (by adding bottom padding). The =vmt_size= function is as
+simple as =strlen=:
+
+#+begin_src c
+size_t vmt_size(void* vmt) {
+    /* Pointer to vmt -> Array of function pointers */
+    void** funcs = (void**)vmt;
+
+    int i = 0;
+
+    while (funcs[i])
+        i++;
+
+    /* In this case return total bytes. Return just i for number of functions */
+    return i * sizeof(void*);
+}
+#+end_src
+
+We call the =CLONE_VTABLE= macro from =globals_init=, and then we can VMT hook =CreateMove= normally:
 
 #+begin_src c
 /* hooks_init() */
