@@ -181,7 +181,7 @@ mov    ebp, esp
 But these are not the bytes of the first function inside =ClientModeShared= at
 all! They should be the following:
 
-#+begin_src
+#+begin_src asm
 55           |  push    ebp
 89 E5        |  mov     ebp, esp
 53           |  push    ebx
@@ -251,14 +251,44 @@ have found! We can instead hook this wrapper from this vtable.
 ** Hooking ClientModeBms::CreateMove
 
 Well we should be able to do a normal VMT hooking like I did in my Half-Life 1
-cheat:
+cheat. The =ClientModeBms= struct should be something like this:
 
 #+begin_src c
-#define HOOK(interface, name)          \
-    ho_##name       = interface->name; \
-    interface->name = h_##name;
+/* Forward declare for thisptr argument in VMT */
+typedef struct ClientModeBms ClientModeBms;
 
-HOOK(i_clientmodebms->vt, CreateMove);
+typedef struct {
+    PAD(4 * 22);
+    bool (*CreateMove)(ClientModeBms*, float flInputSampleTime, usercmd_t* cmd);
+} VMT_ClientModeBms;
+
+struct ClientModeBms {
+    VMT_ClientModeBms* vmt;
+};
+#+end_src
+
+#+begin_quote
+*Note:* In the actual Black Mesa project, VMTs are called VTs. I am using the new
+names I used for my [[https://github.com/8dcc/tf2-cheat][Team Fortress 2 cheat]] because I think they are more
+correct. I worked a lot more in my TF2 cheat, so it might be a better idea to
+read that code instead.
+#+end_quote
+
+And we can hook our own function (in this case =h_CreateMove=):
+
+#+begin_src c
+/* Pointer to original for calling or restoring */
+typedef bool (*CreateMove_t)(ClientModeBms*, float, usercmd_t*);
+extern CreateMove_t ho_CreateMove;
+
+/* Our own function, in this case just the prototype */
+bool h_CreateMove(ClientModeBms* thisptr, float flInputSampleTime, usercmd_t* cmd);
+
+#define VMT_HOOK(interface, name)                \
+    ho_##name            = interface->vmt->name; \
+    interface->vmt->name = h_##name;
+
+VMT_HOOK(i_clientmodebms, CreateMove);
 #+end_src
 
 Well guess what happens next:
@@ -278,19 +308,19 @@ I also added a =CLONE_VTABLE= and a =RESTORE_VTABLE= macro:
 
 #+begin_src c
 #define CLONE_VTABLE(class, name)                                           \
-    oVT##name = name->vt;                                                   \
-    nVT##name = malloc(vmt_size(name->vt));                                 \
+    oVMT##name = name->vmt;                                                 \
+    nVMT##name = malloc(vmt_size(name->vmt));                               \
     if (!nVT##name) {                                                       \
         fprintf(stderr, "CLONE_VTABLE: Could not allocate vtable for %s\n", \
                 #name);                                                     \
         return false;                                                       \
     }                                                                       \
-    memcpy(nVT##name, name->vt, vmt_size(name->vt));                        \
-    name->vt = nVT##name;
+    memcpy(nVMT##name, name->vmt, vmt_size(name->vmt));                     \
+    name->vmt = nVMT##name;
 
 #define RESTORE_VTABLE(class, name) \
-    name->vt = oVT##name;           \
-    free(nVT##name);
+    name->vmt = oVMT##name;           \
+    free(nVMT##name);
 
 CLONE_VTABLE(ClientModeBms, i_clientmodebms);
 #+end_src
@@ -319,7 +349,7 @@ We call the =CLONE_VTABLE= macro from =globals_init=, and then we can VMT hook =
 
 #+begin_src c
 /* hooks_init() */
-HOOK(i_clientmodebms->vt, CreateMove);
+HOOK(i_clientmodebms, CreateMove);
 #+end_src
 
 Also note that our =h_CreateMove= function for hooking needs a =thisptr= parameter,
@@ -327,7 +357,7 @@ that will also need to be passed to the original function. This parameter is a
 pointer to the *class*, not the *vtable*.
 
 #+begin_src c
-/* thisptr is a pointer to ClientModeBms, not to VT_ClientModeBms */
+/* thisptr is a pointer to ClientModeBms, not to VMT_ClientModeBms */
 bool h_CreateMove(ClientModeBms* thisptr, float flInputSampleTime, usercmd_t* cmd);
 #+end_src
 
