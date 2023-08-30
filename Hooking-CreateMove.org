@@ -319,7 +319,7 @@ I also added a =CLONE_VTABLE= and a =RESTORE_VTABLE= macro:
     name->vmt = nVMT##name;
 
 #define RESTORE_VTABLE(class, name) \
-    name->vmt = oVMT##name;           \
+    name->vmt = oVMT##name;         \
     free(nVMT##name);
 
 CLONE_VTABLE(ClientModeBms, i_clientmodebms);
